@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>금속 부식 면적 분석기</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header>
+    <div class="header-inner">
+      <div class="header-title">
+        <span class="header-icon">🔬</span>
+        <div>
+          <h1>금속 부식 면적 분석기</h1>
+          <p class="header-sub">기준 이미지 대비 색상 변화로 부식 면적을 정량화합니다</p>
+        </div>
+      </div>
+      <div class="badge">북항 해풍 부식 실험 프로젝트</div>
+    </div>
+  </header>
+
+  <main>
+    <!-- Step 1: 금속 선택 -->
+    <section class="card">
+      <div class="step-label">Step 1</div>
+      <h2 class="section-title">금속 종류 선택</h2>
+      <div class="metal-grid" id="metal-grid">
+        <button class="metal-btn active" data-metal="iron" onclick="selectMetal(this)">
+          <span class="metal-icon">⬛</span>
+          <span class="metal-name">철 (Iron)</span>
+          <span class="metal-desc">붉은 산화철 감지</span>
+        </button>
+        <button class="metal-btn" data-metal="copper" onclick="selectMetal(this)">
+          <span class="metal-icon" style="color:#b87333;">⬛</span>
+          <span class="metal-name">구리 (Copper)</span>
+          <span class="metal-desc">청록·녹청 감지</span>
+        </button>
+        <button class="metal-btn" data-metal="brass" onclick="selectMetal(this)">
+          <span class="metal-icon" style="color:#c8a833;">⬛</span>
+          <span class="metal-name">신주·황동 (Brass)</span>
+          <span class="metal-desc">녹청·갈색 변색 감지</span>
+        </button>
+        <button class="metal-btn" data-metal="aluminum" onclick="selectMetal(this)">
+          <span class="metal-icon" style="color:#aaa;">⬛</span>
+          <span class="metal-name">알루미늄</span>
+          <span class="metal-desc">공식(pitting) 감지</span>
+        </button>
+      </div>
+      <div class="metal-info" id="metal-info">
+        <span id="metal-info-text">철: 붉은 산화철(Fe₂O₃) — 색상 면적 분석 + 질량 변화 병행 권장</span>
+      </div>
+    </section>
+
+    <!-- Step 2: 이미지 업로드 -->
+    <section class="card">
+      <div class="step-label">Step 2</div>
+      <h2 class="section-title">이미지 업로드</h2>
+      <div class="upload-grid">
+        <div class="upload-area" id="area-before" onclick="document.getElementById('input-before').click()">
+          <input type="file" id="input-before" accept="image/*" onchange="loadImage(event,'before')" />
+          <div class="upload-placeholder" id="placeholder-before">
+            <div class="upload-icon">📷</div>
+            <div class="upload-label">기준 이미지 (실험 전)</div>
+            <div class="upload-sub">코팅 전 · 녹슬기 전 원본</div>
+          </div>
+          <img id="preview-before" class="preview-img" alt="기준 이미지" />
+        </div>
+        <div class="upload-area" id="area-after" onclick="document.getElementById('input-after').click()">
+          <input type="file" id="input-after" accept="image/*" onchange="loadImage(event,'after')" />
+          <div class="upload-placeholder" id="placeholder-after">
+            <div class="upload-icon">📷</div>
+            <div class="upload-label">실험 후 이미지</div>
+            <div class="upload-sub">부식 실험 완료 후</div>
+          </div>
+          <img id="preview-after" class="preview-img" alt="실험 후 이미지" />
+        </div>
+      </div>
+      <p class="tip">💡 동일한 조명·각도·거리에서 촬영할수록 분석 정확도가 높아집니다</p>
+    </section>
+
+    <!-- Step 3: 민감도 조절 -->
+    <section class="card">
+      <div class="step-label">Step 3</div>
+      <h2 class="section-title">민감도 조절</h2>
+      <div class="slider-row">
+        <span class="slider-label">낮음</span>
+        <input type="range" id="sensitivity" min="5" max="80" value="30" step="1"
+               oninput="updateSensLabel(this.value)" />
+        <span class="slider-label">높음</span>
+        <span class="sens-value" id="sens-display">30</span>
+      </div>
+      <p class="tip">민감도가 높으면 작은 색상 변화도 부식으로 감지합니다. 조명 차이가 크면 낮게 설정하세요.</p>
+    </section>
+
+    <!-- 분석 버튼 -->
+    <button class="analyze-btn" id="analyze-btn" onclick="analyze()" disabled>
+      분석 시작하기 →
+    </button>
+
+    <!-- 결과 -->
+    <section class="card result-section" id="result-section" style="display:none;">
+      <h2 class="section-title">분석 결과</h2>
+
+      <div class="result-hero">
+        <div class="result-pct" id="result-pct">0%</div>
+        <div class="result-pct-label">추정 부식·변색 면적</div>
+      </div>
+
+      <div class="stat-grid">
+        <div class="stat-box">
+          <div class="stat-val" id="stat-changed">—</div>
+          <div class="stat-lbl">변화 픽셀</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-val" id="stat-total">—</div>
+          <div class="stat-lbl">전체 픽셀</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-val" id="stat-sensitivity">—</div>
+          <div class="stat-lbl">적용 민감도</div>
+        </div>
+      </div>
+
+      <div class="canvas-section">
+        <div class="canvas-wrap">
+          <canvas id="cv-before"></canvas>
+          <div class="canvas-caption">기준 이미지 (실험 전)</div>
+        </div>
+        <div class="canvas-wrap">
+          <canvas id="cv-after"></canvas>
+          <div class="canvas-caption">실험 후 이미지</div>
+        </div>
+        <div class="canvas-wrap canvas-full">
+          <canvas id="cv-mask"></canvas>
+          <div class="canvas-caption">변색 감지 마스크 — 붉은 영역 = 색상 변화 감지</div>
+        </div>
+      </div>
+
+      <div class="result-note" id="result-note"></div>
+
+      <button class="download-btn" onclick="downloadMask()">마스크 이미지 저장 ↓</button>
+    </section>
+  </main>
+
+  <footer>
+    <p>전국과학전람회 출품작 — 북항의 바람 속 소금기를 막는 비밀 코팅 방패를 찾아라</p>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>
