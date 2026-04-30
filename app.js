@@ -1,5 +1,72 @@
 'use strict';
 
+// ===== 금속별 부식 감지 설정 =====
+// 실제 실험 이미지에서 추출한 HSV 범위
+// H: 0~1 (0=빨강, 1/6=노랑, 2/6=초록, 3/6=청록, 4/6=파랑, 5/6=보라)
+// S: 0~1 (채도), V: 0~1 (명도)
+
+const METAL_CONFIG = {
+  iron: {
+    name: '철',
+    method: 'hsv_range',
+    info: '실험 후 이미지에서 주황·갈색·검은 산화철 픽셀을 직접 감지합니다. 기준 이미지 불필요.',
+    maskColor: [220, 60, 60],   // 감지 마스크 색 (붉은색)
+    legendText: '붉은 영역 = 산화철(Fe₂O₃) 감지',
+    // 감지 범위: 주황(0~0.08), 황갈색(0.05~0.12) + 충분한 채도 + 어둡지 않음
+    // 민감도에 따라 범위 확장
+    baseRanges: [
+      // [hMin, hMax, sMin, sMax, vMin, vMax]
+      [0.0,  0.12, 0.25, 1.0, 0.15, 1.0],   // 주황~갈색 (산화철 핵심)
+      [0.05, 0.15, 0.15, 1.0, 0.10, 0.55],  // 어두운 갈색
+      [0.9,  1.0,  0.25, 1.0, 0.15, 1.0],   // 빨간기 (H 래핑)
+    ],
+    needsBefore: false,
+  },
+
+  copper: {
+    name: '구리',
+    method: 'hsv_range',
+    info: '실험 후 이미지에서 회녹·갈색·청록(녹청) 픽셀을 직접 감지합니다. 기준 이미지 불필요.',
+    maskColor: [60, 180, 120],  // 청록색 마스크
+    legendText: '청록 영역 = 산화구리·녹청 감지',
+    baseRanges: [
+      [0.25, 0.50, 0.08, 1.0, 0.10, 0.75],  // 청록·녹색 (Cu₂O, CuO, 녹청)
+      [0.10, 0.25, 0.08, 0.60, 0.10, 0.65], // 올리브·회녹
+      [0.50, 0.70, 0.05, 0.50, 0.10, 0.60], // 회청·어두운 청
+      [0.0,  0.08, 0.10, 0.55, 0.15, 0.60], // 어두운 갈색 (산화 초기)
+      [0.9,  1.0,  0.10, 0.55, 0.15, 0.60], // 어두운 갈색 (H 래핑)
+    ],
+    needsBefore: false,
+  },
+
+  brass: {
+    name: '신주·황동',
+    method: 'hsv_range',
+    info: '실험 후 이미지에서 어두운 올리브·분홍 반점·검은 부식 픽셀을 직접 감지합니다. 기준 이미지 불필요.',
+    maskColor: [200, 150, 60],  // 황갈색 마스크
+    legendText: '표시 영역 = 올리브 변색·분홍 반점·검은 부식 감지',
+    baseRanges: [
+      // 신주 원래 색: 황금~올리브(H≈0.12~0.18, 높은 S, 높은 V)
+      // 부식 후: 어두운 올리브(V 낮음), 분홍 반점(H≈0.9~0.05), 검은 점(V 매우 낮음)
+      [0.10, 0.22, 0.10, 0.65, 0.10, 0.58],  // 어두운 올리브 (부식된 황동)
+      [0.85, 1.0,  0.08, 0.55, 0.25, 0.80],  // 분홍~연한 붉은 반점
+      [0.0,  0.05, 0.08, 0.55, 0.25, 0.80],  // 분홍~연한 붉은 반점 (H 래핑)
+      [0.0,  1.0,  0.0,  1.0,  0.0,  0.22],  // 검은 부식 반점 (명도 매우 낮음)
+      [0.35, 0.60, 0.05, 0.40, 0.10, 0.55],  // 청회색 변색
+    ],
+    needsBefore: false,
+  },
+
+  aluminum: {
+    name: '알루미늄',
+    method: 'delta',  // 기준 이미지 비교 방식
+    info: '알루미늄은 부식 색상 변화가 미미합니다. 기준 이미지(실험 전)와 비교하여 변화량을 측정합니다.',
+    maskColor: [255, 200, 0],   // 노란색 마스크
+    legendText: '노란 영역 = 기준 대비 변색 감지',
+    needsBefore: true,
+  },
+};
+
 // ===== State =====
 const state = {
   metal: 'iron',
@@ -7,33 +74,45 @@ const state = {
   maskCanvas: null,
 };
 
-const METAL_INFO = {
-  iron:     { name: '철', desc: '붉은 산화철(Fe₂O₃) — 색상 면적 분석 + 질량 변화 병행 권장' },
-  copper:   { name: '구리', desc: '청록·녹청·검은 산화막 — 기준 이미지 대비 색상 변화 분석' },
-  brass:    { name: '신주·황동', desc: '녹청·검은 반점·갈색 변색 — 기준 이미지 대비 색상 변화 분석' },
-  aluminum: { name: '알루미늄', desc: '공식(pitting) 감지 — 색상 변화 미미, USB 현미경 관찰 병행 권장' },
-};
+// ===== Init =====
+window.addEventListener('DOMContentLoaded', () => {
+  updateMetalUI();
+});
 
 // ===== Metal Select =====
 function selectMetal(btn) {
   document.querySelectorAll('.metal-btn').forEach(b => b.classList.remove('active'));
   btn.classList.add('active');
   state.metal = btn.dataset.metal;
-  const info = METAL_INFO[state.metal];
-  document.getElementById('metal-info-text').textContent =
-    `${info.name}: ${info.desc}`;
+  state.images.before = null;
+  updateMetalUI();
+  checkReady();
 }
 
-// ===== Sensitivity Label =====
-function updateSensLabel(val) {
-  document.getElementById('sens-display').textContent = val;
+function updateMetalUI() {
+  const cfg = METAL_CONFIG[state.metal];
+  document.getElementById('metal-info').textContent = cfg.info;
+
+  const areaBefore = document.getElementById('area-before');
+  const uploadGrid = document.getElementById('upload-grid');
+
+  if (cfg.needsBefore) {
+    areaBefore.style.display = 'flex';
+    uploadGrid.classList.remove('single');
+  } else {
+    areaBefore.style.display = 'none';
+    uploadGrid.classList.add('single');
+    // 기준 이미지 미리보기 초기화
+    const prev = document.getElementById('preview-before');
+    prev.src = '';
+    document.getElementById('area-before').classList.remove('has-image');
+  }
 }
 
 // ===== Image Load =====
 function loadImage(event, key) {
   const file = event.target.files[0];
   if (!file) return;
-
   const reader = new FileReader();
   reader.onload = (e) => {
     const img = new Image();
@@ -51,16 +130,17 @@ function loadImage(event, key) {
 }
 
 function checkReady() {
-  const btn = document.getElementById('analyze-btn');
-  btn.disabled = !(state.images.before && state.images.after);
+  const cfg = METAL_CONFIG[state.metal];
+  const hasAfter = !!state.images.after;
+  const hasBefore = !!state.images.before;
+  const ready = cfg.needsBefore ? (hasAfter && hasBefore) : hasAfter;
+  document.getElementById('analyze-btn').disabled = !ready;
 }
 
-// ===== Color Math =====
+// ===== Color Helpers =====
 function rgbToHsv(r, g, b) {
   r /= 255; g /= 255; b /= 255;
-  const max = Math.max(r, g, b);
-  const min = Math.min(r, g, b);
-  const d = max - min;
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
   let h = 0;
   if (d !== 0) {
     if (max === r)      h = ((g - b) / d) % 6;
@@ -69,8 +149,23 @@ function rgbToHsv(r, g, b) {
     h /= 6;
     if (h < 0) h += 1;
   }
-  const s = max === 0 ? 0 : d / max;
-  return [h, s, max];
+  return [h, max === 0 ? 0 : d / max, max];
+}
+
+function inRange(h, s, v, range, expand) {
+  const [hMin, hMax, sMin, sMax, vMin, vMax] = range;
+  const e = expand;
+  return h >= Math.max(0, hMin - e * 0.05) &&
+         h <= Math.min(1, hMax + e * 0.05) &&
+         s >= Math.max(0, sMin - e * 0.05) &&
+         s <= Math.min(1, sMax + e * 0.05) &&
+         v >= Math.max(0, vMin - e * 0.05) &&
+         v <= Math.min(1, vMax + e * 0.05);
+}
+
+function isCorrosion_hsv(r, g, b, ranges, expand) {
+  const [h, s, v] = rgbToHsv(r, g, b);
+  return ranges.some(range => inRange(h, s, v, range, expand));
 }
 
 function colorDelta(r1, g1, b1, r2, g2, b2) {
@@ -78,12 +173,10 @@ function colorDelta(r1, g1, b1, r2, g2, b2) {
   const [h2, s2, v2] = rgbToHsv(r2, g2, b2);
   let dh = Math.abs(h1 - h2);
   if (dh > 0.5) dh = 1 - dh;
-  const ds = Math.abs(s1 - s2);
-  const dv = Math.abs(v1 - v2);
-  return Math.sqrt(dh * dh * 2 + ds * ds + dv * dv);
+  return Math.sqrt(dh * dh * 2 + (s1-s2)**2 + (v1-v2)**2);
 }
 
-// ===== Draw image to canvas =====
+// ===== Draw to canvas =====
 function drawToCanvas(canvasId, img, W, H) {
   const cv = document.getElementById(canvasId);
   cv.width = W; cv.height = H;
@@ -94,18 +187,15 @@ function drawToCanvas(canvasId, img, W, H) {
 // ===== Analyze =====
 function analyze() {
   const W = 400, H = 400;
-  const sensitivity = parseFloat(document.getElementById('sensitivity').value) / 100;
+  const sensitivity = parseFloat(document.getElementById('sensitivity').value);
+  const expand = sensitivity / 50;  // 0~1 범위로 정규화
+  const cfg = METAL_CONFIG[state.metal];
 
-  // Draw source images
-  const cvBefore = drawToCanvas('cv-before', state.images.before, W, H);
-  const cvAfter  = drawToCanvas('cv-after',  state.images.after,  W, H);
+  // 실험 후 이미지 렌더
+  const cvAfter = drawToCanvas('cv-after', state.images.after, W, H);
+  const datAfter = cvAfter.getContext('2d').getImageData(0, 0, W, H);
 
-  const ctxB = cvBefore.getContext('2d');
-  const ctxA = cvAfter.getContext('2d');
-  const datBefore = ctxB.getImageData(0, 0, W, H);
-  const datAfter  = ctxA.getImageData(0, 0, W, H);
-
-  // Build mask
+  // 마스크 생성
   const cvMask = document.getElementById('cv-mask');
   cvMask.width = W; cvMask.height = H;
   const ctxM = cvMask.getContext('2d');
@@ -113,51 +203,81 @@ function analyze() {
 
   let changedPx = 0;
   const total = W * H;
+  const [mr, mg, mb] = cfg.maskColor;
 
-  for (let i = 0; i < total; i++) {
-    const idx = i * 4;
-    const r1 = datBefore.data[idx], g1 = datBefore.data[idx+1], b1 = datBefore.data[idx+2];
-    const r2 = datAfter.data[idx],  g2 = datAfter.data[idx+1],  b2 = datAfter.data[idx+2];
-    const delta = colorDelta(r1, g1, b1, r2, g2, b2);
-    const changed = delta > sensitivity;
-    if (changed) changedPx++;
-    maskData.data[idx]   = changed ? 220 : r2;
-    maskData.data[idx+1] = changed ? 50  : g2;
-    maskData.data[idx+2] = changed ? 50  : b2;
-    maskData.data[idx+3] = 255;
+  if (cfg.method === 'hsv_range') {
+    // 금속별 HSV 범위 기반 직접 감지
+    for (let i = 0; i < total; i++) {
+      const idx = i * 4;
+      const r = datAfter.data[idx], g = datAfter.data[idx+1], b = datAfter.data[idx+2];
+      const corr = isCorrosion_hsv(r, g, b, cfg.baseRanges, expand);
+      if (corr) changedPx++;
+      maskData.data[idx]   = corr ? mr : r;
+      maskData.data[idx+1] = corr ? mg : g;
+      maskData.data[idx+2] = corr ? mb : b;
+      maskData.data[idx+3] = 255;
+    }
+  } else {
+    // 알루미늄: 기준 이미지 비교
+    const cvBefore = drawToCanvas('cv-before', state.images.before, W, H);
+    const datBefore = cvBefore.getContext('2d').getImageData(0, 0, W, H);
+    const threshold = 0.05 + expand * 0.15;
+    for (let i = 0; i < total; i++) {
+      const idx = i * 4;
+      const r1 = datBefore.data[idx], g1 = datBefore.data[idx+1], b1 = datBefore.data[idx+2];
+      const r2 = datAfter.data[idx],  g2 = datAfter.data[idx+1],  b2 = datAfter.data[idx+2];
+      const delta = colorDelta(r1, g1, b1, r2, g2, b2);
+      const corr = delta > threshold;
+      if (corr) changedPx++;
+      maskData.data[idx]   = corr ? mr : r2;
+      maskData.data[idx+1] = corr ? mg : g2;
+      maskData.data[idx+2] = corr ? mb : b2;
+      maskData.data[idx+3] = 255;
+    }
   }
+
   ctxM.putImageData(maskData, 0, 0);
   state.maskCanvas = cvMask;
 
-  // Stats
+  // 결과 표시
   const pct = (changedPx / total * 100).toFixed(1);
   document.getElementById('result-pct').textContent = `${pct}%`;
   document.getElementById('stat-changed').textContent = changedPx.toLocaleString();
   document.getElementById('stat-total').textContent = total.toLocaleString();
-  document.getElementById('stat-sensitivity').textContent = document.getElementById('sensitivity').value;
+  document.getElementById('stat-metal').textContent = cfg.name;
+  document.getElementById('mask-legend').textContent = cfg.legendText;
 
-  // Note
-  const info = METAL_INFO[state.metal];
-  const noteLines = [
-    `금속: ${info.name}`,
-    `변색·부식이 의심되는 면적은 전체의 ${pct}%로 추정됩니다.`,
-    state.metal === 'aluminum'
-      ? '알루미늄은 부동태화 보호막 특성상 색상 변화가 미미할 수 있습니다. USB 현미경 공식(pitting) 관찰을 병행하세요.'
-      : '붉은 영역이 부식 추정 구역입니다. 민감도를 조절해 조명 차이 오차를 최소화하세요.',
-  ];
-  document.getElementById('result-note').textContent = noteLines.join(' · ');
+  // 캔버스 레이아웃 조정
+  const canvasSection = document.getElementById('canvas-section');
+  const wrapBefore = document.getElementById('wrap-before');
+  if (cfg.needsBefore) {
+    wrapBefore.style.display = 'block';
+    canvasSection.classList.remove('single-col');
+  } else {
+    wrapBefore.style.display = 'none';
+    canvasSection.classList.add('single-col');
+  }
 
-  // Show result
+  // 해석 메모
+  const notes = {
+    iron: `철판의 부식(산화철, Fe₂O₃) 추정 면적: ${pct}%. 주황·갈색 픽셀을 부식으로 판정했습니다. 민감도를 높이면 초기 산화 흔적도 포함됩니다.`,
+    copper: `구리판의 변색·부식 추정 면적: ${pct}%. 회녹색·청록(녹청, Cu₂(OH)₂CO₃)·어두운 갈색 픽셀을 부식으로 판정했습니다.`,
+    brass: `신주(황동)판의 변색·부식 추정 면적: ${pct}%. 어두운 올리브 변색, 분홍 반점, 검은 부식 픽셀을 부식으로 판정했습니다.`,
+    aluminum: `알루미늄판의 변색 추정 면적: ${pct}%. 알루미늄은 부식 색상 변화가 미미하므로 질량 변화 측정 및 USB 현미경 공식(pitting) 관찰을 병행하세요.`,
+  };
+  document.getElementById('result-note').textContent = notes[state.metal];
+
   const resultSection = document.getElementById('result-section');
   resultSection.style.display = 'block';
   resultSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
-// ===== Download Mask =====
+// ===== Download =====
 function downloadMask() {
   if (!state.maskCanvas) return;
   const link = document.createElement('a');
-  link.download = `corrosion_mask_${state.metal}_sens${document.getElementById('sensitivity').value}.png`;
+  const cfg = METAL_CONFIG[state.metal];
+  link.download = `corrosion_${cfg.name}_sens${document.getElementById('sensitivity').value}.png`;
   link.href = state.maskCanvas.toDataURL('image/png');
   link.click();
 }
